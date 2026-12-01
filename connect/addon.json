@@ -1,0 +1,6 @@
+{
+	"title": "Flute Connect",
+	"type": "servercontent",
+	"tags": ["fun"],
+	"ignore": ["tests/*", "lua/tests/*", "docs/*", ".github/*", "*.md", "glualint.json", "tools/*", ".tmp/*"]
+}

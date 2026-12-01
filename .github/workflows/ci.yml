@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: glualint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install glualint 1.30.0
+        run: |
+          curl -sSfL -o glualint.zip https://github.com/FPtje/GLuaFixer/releases/download/1.30.0/glualint-1.30.0-x86_64-linux.zip
+          echo "ddceb69c949a8a09d320b4f810e1baae1b46f0efa77aa31ca326a14dc4f6193a  glualint.zip" | sha256sum -c -
+          unzip -q glualint.zip -d "$RUNNER_TEMP/glualint"
+          chmod +x "$RUNNER_TEMP/glualint/glualint"
+      - run: '"$RUNNER_TEMP/glualint/glualint" lint lua'
+        working-directory: connect
+
+  tests:
+    name: Logic and addon tests (LuaJIT)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: connect
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: sudo apt-get update && sudo apt-get install -y luajit
+      - run: sh tests/run.sh
+
+  integration:
+    name: Addon against the mock site
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: connect
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: sudo apt-get update && sudo apt-get install -y luajit
+      - run: sh tests/integration/run.sh
+      - if: failure()
+        run: cat .tmp/mock-cms.log || true
+
+  gluatest:
+    name: Real srcds (GLuaTest)
+    uses: CFC-Servers/GLuaTest/.github/workflows/run_tests.yml@ddc1f0d2ff459273b3aab46ba99802e541aabfbb
+    with:
+      branch: x86-64
+      gluatest-ref: ddc1f0d2ff459273b3aab46ba99802e541aabfbb
+      # GLuaTest takes the repository root as the addon; the addon lives in connect/, so it is placed by hand
+      no-checkout: 'true'
+    secrets:
+      secret-additional-setup: |
+        git init -q src
+        git -C src fetch -q --depth 1 https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }} ${{ github.sha }}
+        git -C src checkout -q FETCH_HEAD
+        mkdir -p garrysmod_override/addons/project
+        cp -R src/connect/. garrysmod_override/addons/project/
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [lint, tests, integration, gluatest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Package
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          (cd connect && sh tools/package.sh "$v")
+          mkdir -p dist
+          cp "connect/dist/FluteGModConnect-$v.zip" "dist/flute-gmod-addon-$v.zip"
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: dist/*.zip
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

@@ -1,0 +1,67 @@
+local groups = include("flute/core/groups.lua")
+local queue = include("flute/core/queue.lua")
+
+local MANAGED = { "vip", "premium" }
+local BASE = { "user" }
+
+test("group grant replaces only replaceable or managed groups", function()
+	local rec, target = groups.grant(nil, "user", "vip", nil, MANAGED, BASE)
+	eq(target, "vip")
+	eq(rec.base, "user")
+	local _, _, reason = groups.grant(nil, "admin", "vip", nil, MANAGED, BASE)
+	eq(reason, "group_conflict")
+	local _, _, reason2 = groups.grant(nil, "user", "superadmin", nil, MANAGED, BASE)
+	eq(reason2, "invalid_args")
+end)
+
+test("higher managed group stays active", function()
+	local rec = groups.grant(nil, "user", "premium", nil, MANAGED, BASE)
+	local rec2, target = groups.grant(rec, "premium", "vip", nil, MANAGED, BASE)
+	eq(target, "premium")
+	local rec3, after = groups.revoke(rec2, "premium", "premium", MANAGED)
+	eq(after, "vip")
+	local rec4, last = groups.revoke(rec3, "vip", "vip", MANAGED)
+	eq(last, "user")
+	eq(rec4, nil)
+end)
+
+test("revoke leaves a rank an admin changed meanwhile", function()
+	local rec = groups.grant(nil, "user", "vip", nil, MANAGED, BASE)
+	local rec2, target = groups.revoke(rec, "moderator", "vip", MANAGED)
+	eq(target, nil)
+	eq(rec2, nil)
+end)
+
+test("revoke of a group never granted changes nothing", function()
+	local rec = groups.grant(nil, "user", "vip", nil, MANAGED, BASE)
+	local same, target = groups.revoke(rec, "vip", "premium", MANAGED)
+	eq(target, nil)
+	eq(same, rec)
+	local none, t2 = groups.revoke(nil, "vip", "vip", MANAGED)
+	eq(none, nil)
+	eq(t2, nil)
+end)
+
+test("expired groups are listed", function()
+	local rec = groups.grant(nil, "user", "vip", 100, MANAGED, BASE)
+	rec = groups.grant(rec, "vip", "premium", 300, MANAGED, BASE)
+	local list = groups.expired(rec, 200)
+	eq(#list, 1)
+	eq(list[1], "vip")
+end)
+
+test("command triage", function()
+	local journal, pending = { ["5"] = 1 }, { ["6"] = {} }
+	eq(queue.triage({ id = 5 }, journal, pending, 10), "duplicate")
+	eq(queue.triage({ id = 6 }, journal, pending, 10), "pending")
+	eq(queue.triage({ id = 7, expires_at = "1970-01-01T00:00:05Z" }, journal, pending, 10), "expired")
+	eq(queue.triage({ id = 7, expires_at = "1970-01-01T00:00:50Z", delay = 3 }, journal, pending, 10), "delay")
+	eq(queue.triage({ id = 7, expires_at = nil, delay = 0 }, journal, pending, 10), "run")
+end)
+
+test("journal keeps ids for 24 hours", function()
+	local journal = { a = 0, b = 50000 }
+	queue.prune(journal, 86401)
+	eq(journal.a, nil)
+	eq(journal.b, 50000)
+end)
